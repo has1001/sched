@@ -1,0 +1,69 @@
+name: update
+
+on:
+  schedule:
+    # 30分ごと（GitHub側の混雑で数分〜十数分遅れることがあります）
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+  actions: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: pw-${{ runner.os }}-1
+
+      - name: Install
+        run: |
+          pip install -q playwright
+          python -m playwright install --with-deps chromium > /dev/null
+
+      - name: Build
+        env:
+          CAST_LIST: ${{ secrets.CAST_LIST }}
+        run: python scraper/build.py
+
+      - name: Encrypt
+        env:
+          PAGE_PASSWORD: ${{ secrets.PAGE_PASSWORD }}
+        run: |
+          test -n "$PAGE_PASSWORD" || { echo "PAGE_PASSWORD secret is missing"; exit 1; }
+          npx -y staticrypt@3 site/index.html -p "$PAGE_PASSWORD" --short \
+            -s fd3c29d2e42ae9a252c103afc73d10ab --remember 365 --config false -d dist \
+            --template-title "Schedule" --template-instructions "" \
+            --template-button "開く" --template-placeholder "パスワード" \
+            --template-remember "このiPhoneで記憶する" --template-color-primary "#ff5c8a" \
+            --template-color-secondary "#0f0f10" > /dev/null
+          printf 'User-agent: *\nDisallow: /\n' > dist/robots.txt
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+      - id: deployment
+        uses: actions/deploy-pages@v4
+
+      # 60日間コミットが無いと定期実行が止まるのを防ぐ
+      - uses: liskin/gh-workflow-keepalive@v1
