@@ -12,6 +12,7 @@ from playwright.async_api import async_playwright
 BASE = Path(__file__).resolve().parent
 ROOT = BASE.parent
 EXTRACT_JS = (BASE / "extract.js").read_text(encoding="utf-8")
+PROFILE_JS = (BASE / "profile.js").read_text(encoding="utf-8").strip()
 JST = ZoneInfo("Asia/Tokyo")
 DAYS = 7
 CONCURRENCY = 6
@@ -59,6 +60,23 @@ def start_minutes(t):
     return h * 60 + int(m[2])
 
 
+def size_text(p):
+    if not p:
+        return ""
+    parts = []
+    if p.get("t"):
+        parts.append(f"T{p['t']}")
+    if p.get("b"):
+        parts.append(f"B{p['b']}" + (f"({p['cup']})" if p.get("cup") else ""))
+    elif p.get("cup"):
+        parts.append(f"{p['cup']}カップ")
+    if p.get("w"):
+        parts.append(f"W{p['w']}")
+    if p.get("h"):
+        parts.append(f"H{p['h']}")
+    return " ".join(parts)
+
+
 def guess_name(title):
     t = re.split(r"[|｜│]| - |のプロフィール| プロフィール|さん$", title or "")[0]
     t = re.sub(r"【.*?】|[♦︎🟠]", "", t).strip()
@@ -86,9 +104,14 @@ async def fetch(ctx, sem, cast):
                 pass
             rows = await page.evaluate(EXTRACT_JS)
             title = await page.title()
+            name = cast["name"] or guess_name(title)
+            try:
+                prof = await page.evaluate(f"({PROFILE_JS})({json.dumps(name, ensure_ascii=False)})")
+            except Exception:
+                prof = {}
             sched = {r["date"]: {"time": norm_time(r["time"]), "place": r.get("place") or ""} for r in rows}
-            return {**cast, "name": cast["name"] or guess_name(title), "sched": sched,
-                    "ok": bool(rows)}
+            return {**cast, "name": name, "sched": sched, "ok": bool(rows),
+                    "photo": prof.get("photo") or "", "size": size_text(prof), "age": prof.get("age")}
         except Exception:
             return {**cast, "name": cast["name"] or "?", "sched": {}, "ok": False}
         finally:
@@ -100,6 +123,7 @@ def render(results, days, now):
     for r in results:
         data.append({
             "n": r["name"], "s": r["shop"], "a": r["area"], "u": r["url"], "ok": r["ok"],
+            "p": r.get("photo", ""), "z": r.get("size", ""), "g": r.get("age"),
             "d": {d: v for d, v in r["sched"].items()},
         })
     day_list = [{"iso": d.isoformat(), "label": f"{d.month}/{d.day}", "wd": WEEK[d.weekday()],
@@ -136,12 +160,16 @@ header{position:sticky;top:0;z-index:5;background:rgba(15,15,16,.92);backdrop-fi
 .chips{margin-top:8px}
 main{padding:10px 12px 40px}
 .card{display:flex;gap:12px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:8px;color:inherit;text-decoration:none}
-.card .t{min-width:92px;font-weight:700;font-size:15px;color:var(--accent);font-variant-numeric:tabular-nums}
-.card .n{font-weight:600}.card .meta{color:var(--sub);font-size:12px;margin-top:2px}
+.ph{width:64px;height:64px;border-radius:12px;object-fit:cover;object-position:50% 15%;background:#26262a;flex:none}
+.ph.lg{width:64px;height:64px}
+.card .t{font-weight:700;font-size:15px;margin-bottom:1px;color:var(--accent);font-variant-numeric:tabular-nums}
+.card .n{font-weight:600}.card .n small{color:var(--sub);font-weight:400;font-size:12px;margin-left:4px}
+.sz{color:#c9c9d1;font-size:12px;margin-top:2px;font-variant-numeric:tabular-nums}.card .meta{color:var(--sub);font-size:12px;margin-top:2px}
 .pl{display:inline-block;background:#2b2230;color:#ffb3c8;border-radius:6px;padding:1px 6px;font-size:11px;margin-right:4px}
 .empty{color:var(--sub);text-align:center;padding:40px 0}
 .week{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 12px;margin-bottom:8px}
-.week .hd{display:flex;justify-content:space-between;align-items:baseline}
+.week .hd{display:flex;gap:10px;align-items:center}.week .hd .nm{flex:1;min-width:0}
+.week .hd .nm span{display:block}
 .week .hd a{color:var(--text);font-weight:600;text-decoration:none}
 .week .hd span{color:var(--sub);font-size:12px}
 .grid{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;margin-top:8px}
@@ -166,6 +194,8 @@ let mode = "day", day = D.days[0].iso, q = "", area = "";
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const startMin = t => { const m = /^(\d{1,2}):(\d{2})/.exec(t||""); if (!m) return 9999; let h = +m[1]; if (h < 6) h += 24; return h*60 + +m[2]; };
+const ph = (c, cls) => c.p ? '<img class="ph'+(cls?" "+cls:"")+'" src="'+esc(c.p)+'" loading="lazy" referrerpolicy="no-referrer" onerror="this.replaceWith(Object.assign(document.createElement(\'div\'),{className:this.className}))">' : '<div class="ph'+(cls?" "+cls:"")+'"></div>';
+const age = c => c.g ? '<small>'+c.g+'歳</small>' : '';
 const hay = (c, p) => (c.n + " " + c.s + " " + c.a + " " + (p||"")).toLowerCase();
 const match = (c, p) => (!q || hay(c,p).includes(q.toLowerCase())) && (!area || hay(c,p).includes(area.toLowerCase()));
 $("#up").textContent = D.updated + " 更新";
@@ -204,7 +234,7 @@ function draw(){
       .sort((a,b) => startMin(a.d[day].time) - startMin(b.d[day].time));
     m.innerHTML = list.length ? list.map(c => {
       const v = c.d[day];
-      return '<a class="card" href="'+esc(c.u)+'" target="_blank" rel="noreferrer"><div class="t">'+esc(v.time)+'</div><div><div class="n">'+esc(c.n)+'</div><div class="meta">'+(v.place?'<span class="pl">'+esc(v.place)+'</span>':'')+esc(c.s)+(c.a&&!v.place?' ・ '+esc(c.a):'')+'</div></div></a>';
+      return '<a class="card" href="'+esc(c.u)+'" target="_blank" rel="noreferrer">'+ph(c)+'<div style="min-width:0"><div class="t">'+esc(v.time)+'</div><div class="n">'+esc(c.n)+age(c)+'</div>'+(c.z?'<div class="sz">'+esc(c.z)+'</div>':'')+'<div class="meta">'+(v.place?'<span class="pl">'+esc(v.place)+'</span>':'')+esc(c.s)+(c.a&&!v.place?' ・ '+esc(c.a):'')+'</div></div></a>';
     }).join("") : '<div class="empty">出勤なし</div>';
     const ng = D.casts.filter(c => !c.ok && match(c));
     if (ng.length) m.innerHTML += '<h2>読み取れなかったページ</h2>' + ng.map(c => '<a class="card ng" href="'+esc(c.u)+'" target="_blank" rel="noreferrer"><div class="t" style="color:#ffae57">?</div><div><div class="n">'+esc(c.n)+'</div><div class="meta">'+esc(c.s)+'</div></div></a>').join("");
@@ -214,7 +244,7 @@ function draw(){
         const fa = D.days.findIndex(d => a.d[d.iso]?.time), fb = D.days.findIndex(d => b.d[d.iso]?.time);
         return (fa<0?99:fa) - (fb<0?99:fb);
       });
-    m.innerHTML = list.map(c => '<div class="week'+(c.ok?"":" ng")+'"><div class="hd"><a href="'+esc(c.u)+'" target="_blank" rel="noreferrer">'+esc(c.n)+'</a><span>'+(c.ok?esc(c.s):"読み取れず")+'</span></div><div class="grid">'+
+    m.innerHTML = list.map(c => '<div class="week'+(c.ok?"":" ng")+'"><div class="hd">'+ph(c,"lg")+'<div class="nm"><a href="'+esc(c.u)+'" target="_blank" rel="noreferrer">'+esc(c.n)+'</a> '+(c.g?'<small style="color:var(--sub)">'+c.g+'歳</small>':'')+(c.z?'<span class="sz">'+esc(c.z)+'</span>':'')+'<span>'+(c.ok?esc(c.s):"読み取れず")+'</span></div></div><div class="grid">'+
       D.days.map(d => { const v = c.d[d.iso]; return v?.time ? '<div class="on"><b>'+d.label+'</b><i>'+esc(v.time).replace("〜","<br>〜")+'</i>'+(v.place?'<i>'+esc(v.place.slice(0,5))+'</i>':'')+'</div>' : '<div><b>'+d.label+'</b>'+(v?"–":"")+'</div>'; }).join("")+'</div></div>').join("");
   }
 }
@@ -233,7 +263,7 @@ async def main():
         ctx = await browser.new_context(locale="ja-JP", timezone_id="Asia/Tokyo", user_agent=UA,
                                         viewport={"width": 1280, "height": 900})
         await ctx.route("**/*", lambda route: route.abort()
-                        if route.request.resource_type in ("image", "media", "font") else route.continue_())
+                        if route.request.resource_type in ("media", "font") else route.continue_())
         results = await asyncio.gather(*[fetch(ctx, sem, c) for c in casts])
         await browser.close()
     ok = sum(r["ok"] for r in results)
