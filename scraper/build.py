@@ -21,14 +21,35 @@ UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 
 
+def read_list_text():
+    url = os.environ.get("CAST_LIST_URL", "").strip()
+    if url:
+        m = re.search(r"/spreadsheets/d/([\w-]+)", url)
+        if m and "export" not in url and "pub" not in url:
+            url = f"https://docs.google.com/spreadsheets/d/{m[1]}/export?format=csv"
+        try:
+            import urllib.request
+            with urllib.request.urlopen(url, timeout=30) as r:
+                text = r.read().decode("utf-8-sig")
+            if "http" in text and "<html" not in text[:200].lower():
+                return text
+            print("list url did not return csv; falling back")
+        except Exception as e:
+            print(f"list url fetch failed ({type(e).__name__}); falling back")
+    return os.environ.get("CAST_LIST") or (ROOT / "casts.csv").read_text(encoding="utf-8-sig")
+
+
 def load_casts():
-    text = os.environ.get("CAST_LIST") or (ROOT / "casts.csv").read_text(encoding="utf-8-sig")
-    rows = []
+    text = read_list_text()
+    rows, seen = [], set()
     for r in csv.reader(io.StringIO(text.strip())):
         r = [c.strip() for c in r]
         if not r or not any(r) or r[0] in ("名前", "#") or r[0].startswith("#"):
             continue
         url = next((c for c in r if c.startswith("http")), "")
+        if url in seen:
+            continue
+        seen.add(url)
         if not url:
             continue
         rest = r[:r.index(url)] + ["", "", ""]  # 名前,店名,エリア,URL（URLだけの行もOK）

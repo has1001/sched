@@ -43,6 +43,7 @@ jobs:
       - name: Build
         env:
           CAST_LIST: ${{ secrets.CAST_LIST }}
+          CAST_LIST_URL: ${{ secrets.CAST_LIST_URL }}
         run: python scraper/build.py
 
       - name: Encrypt
